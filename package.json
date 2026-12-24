@@ -1,0 +1,1 @@
+{"name":"aiversioncontrol","private":true,"version":"1.0.0","scripts":{"build":"esbuild src/main.tsx --bundle --minify --legal-comments=linked --outfile=app.js"},"dependencies":{"react":"18.3.1","react-dom":"18.3.1"},"devDependencies":{"esbuild":"0.25.12"}}
