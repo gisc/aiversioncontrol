@@ -1,133 +1,89 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {candidates,expected,queryFor,radarPrompt,realCases,equipment,skill,sources,stops,tools} from './content';
+import {sources,stops} from './content';
+import {Btn,Choices,Copy,Link,Notice,challenges,labs} from './labs';
+import {ConflictQuest,FinalHunt,InspectQuest,LeakQuest} from './quests';
+import {Q,checkpoints,labels,routes} from './checkpoints';
+import {Journey,NodeId,branchFrom,commit,dirty,doLab,fresh,head,nodeIds,switchTo} from './journey';
 
-type Copy=React.ComponentType<{text:string;label?:string}>;
-type LabProps={pass:()=>void;CopyButton:Copy;tool:number;setTool:(i:number)=>void;sampleHref:string;sampleImage:string};
-const ids=['map','radar','test','bench','portal','door','library'];
-const Btn=({children,onClick,disabled=false,kind=''}:{children:React.ReactNode;onClick:()=>void;disabled?:boolean;kind?:string})=><button type="button" className={`avc-btn ${kind}`} disabled={disabled} onClick={onClick}>{children}</button>;
-const Link=({href,children}:{href:string;children:React.ReactNode})=><a href={href} target="_blank" rel="noopener noreferrer">{children}<span aria-hidden="true"> ↗</span></a>;
-const Notice=({good=false,children}:{good?:boolean;children:React.ReactNode})=><div role="status" className={`avc-notice ${good?'avc-good':''}`}>{children}</div>;
-function Choices({label,items,value,choose}:{label:string;items:readonly string[];value:number;choose:(i:number)=>void}){return <div className="avc-choices" role="group" aria-label={label}>{items.map((s,i)=><button key={s} type="button" className="avc-btn" aria-pressed={value===i} onClick={()=>choose(i)}>{s}</button>)}</div>;}
-function Diagram({steps,stage,label}:{steps:readonly string[];stage:number;label:string}){
-  return <figure className="avc-diagram" aria-label={label}><ol style={{'--nodes':steps.length} as React.CSSProperties}>{steps.map((s,i)=><li key={s} data-position={i===stage?'current':i<stage?'done':'next'} aria-current={i===stage?'step':undefined}><span aria-hidden="true">{i<stage?'✓':i+1}</span><b>{s}</b></li>)}</ol><div className="avc-track" aria-hidden="true"><span style={{transform:`translateX(${100*stage}%)`,inlineSize:`${100/steps.length}%`}}/></div></figure>;
+const quests={
+ conflict:{title:'Two people changed the same line',from:'portal',text:'Side branch from the Time portal. Merges usually go through without help. This is what to do when one stops.'},
+ leak:{title:'A key is in the repo',from:'door',text:'Side branch from the Teleportation door. A revert or a delete does not make a pushed secret private again.'},
+ inspect:{title:'Read a skill before you trust it',from:'library',text:'Side branch from the Private library. A shared skill is a set of instructions your agent will follow, so read it as you would read code.'},
+ final:{title:'The Friday deadline',from:'library',text:'The last stop puts the whole method to work on a job you have not seen.'}
+} as Record<string,{title:string;from:NodeId;text:string}>;
+const spots:Record<NodeId,[number,number]>={map:[42,42],radar:[130,42],test:[218,42],bench:[306,42],portal:[306,150],door:[218,150],library:[130,150],final:[42,150],conflict:[262,244],leak:[174,244],inspect:[86,244]};
+const trunk='M42 42H306C362 42 362 150 306 150H42',spurs=['M306 150Q306 244 262 244','M218 150Q218 244 174 244','M130 150Q130 244 86 244'];
+
+function TrailMap({at,j,go}:{at:NodeId;j:Journey;go:(id:NodeId)=>void}){
+ const on=(id:NodeId)=>routes[j.route].stops.includes(id)||!checkpointed(id);
+ return <nav className="avc-map" aria-label="Trail map"><svg viewBox="0 0 360 290" aria-hidden="true"><path d={trunk}/>{spurs.map(d=><path key={d} d={d} className="spur"/>)}</svg>
+ {nodeIds.map(id=>{const i=nodeIds.indexOf(id),ok=j.work.ok.includes(id),lab=j.work.labs.includes(id);return <button key={id} type="button" style={{left:`${spots[id][0]/3.6}%`,top:`${spots[id][1]/2.9}%`}} data-ok={ok} data-lab={lab} data-off={!on(id)} data-side={i>6&&i<10} aria-current={at===id?'step':undefined} onClick={()=>go(id)}><i aria-hidden="true">{ok?'✓':i<7?i+1:id==='final'?'★':'+'}</i><span>{labels[id]}</span><em>{ok?', checkpoint saved':lab?', exercise done, not committed':''}</em></button>;})}</nav>;
 }
-function ToolPicker({tool,setTool,mode}:{tool:number;setTool:(i:number)=>void;mode:'radar'|'skills'}){const selected=tools[tool];return <div className="avc-tool"><span className="avc-kicker">Choose your assistant</span><Choices label="Assistant" items={tools.map(t=>t.name)} value={tool} choose={setTool}/><p><strong>{selected.name}:</strong> {mode==='radar'?selected.radar:selected.setup}</p><Link href={mode==='radar'?selected.permissions:selected.skill}>{mode==='radar'?'Setup and permissions':'Skill guide'}</Link>{mode==='radar'&&tool===0&&<> · <Link href="https://learn.chatgpt.com/docs/automations">Scheduled tasks</Link></>}</div>;}
-function MapLab({pass,CopyButton}:LabProps){
- const [days,setDays]=useState(1),[floor,setFloor]=useState(0),[repo,setRepo]=useState(-1),[checked,check]=useState(false);const windows=[14,30,90],floors=['Any','500','1000'];
- const query=queryFor(windows[days],floors[floor]);const github='https://github.com/search?type=repositories&q='+encodeURIComponent(query);
- return <><Diagram steps={['Task','Search','Check the repo']} stage={checked&&repo===1?2:1} label="Treasure map from job to checked candidate"/>
- <div className="avc-form"><fieldset><legend>Recent updates</legend><Choices label="Recent updates" items={['14 days','30 days','90 days']} value={days} choose={setDays}/></fieldset><fieldset><legend>Minimum total stars</legend><Choices label="Minimum total stars" items={floors} value={floor} choose={setFloor}/></fieldset></div>
- <pre className="avc-code" aria-label="Suggested search query">{query}</pre><div className="avc-actions"><Link href={github}>Open live GitHub search</Link><CopyButton text={query} label="Copy search"/></div>
- <p className="avc-tip">Use a star floor to cut noise, then lower it if good smaller projects are missing. A recent push is a maintenance clue, not proof of a usable tool.</p>
- <h4>Read three sample listings. Which would you test first?</h4><p className="avc-muted">These listings are fictional examples, independent of the live search.</p>
- <div className="avc-candidates">{candidates.map((c,i)=><button className="avc-card-pick" type="button" key={c.id} aria-pressed={repo===i} onClick={()=>{setRepo(i);check(false);}}><span className="avc-cardtop"><strong>{c.name}</strong><span>{c.stars.toLocaleString('en-US')} stars · {c.updated.toLowerCase()}</span></span><b>{c.fit}</b><span>{c.evidence}</span></button>)}</div>
- <div className="avc-actions"><Btn kind="avc-primary" disabled={repo<0} onClick={()=>{check(true);if(repo===1)pass();}}>Check candidate</Btn></div>
- {checked&&repo>=0&&<Notice good={repo===1}>{candidates[repo].gate}</Notice>}</>;
+const checkpointed=(id:NodeId)=>nodeIds.indexOf(id)<7;
+
+function Question({q,name,onPick,pick}:{q:Q;name:string;pick:number;onPick:(i:number)=>void}){
+ return <fieldset className="avc-q"><legend>{q.q}</legend><div className="avc-stack">{q.o.map(([t],i)=><button key={t} type="button" className="avc-btn" id={`${name}-${i}`} aria-pressed={pick===i} disabled={pick>=0&&pick!==i} data-right={pick===i&&i===q.a} data-wrong={pick===i&&i!==q.a} onClick={()=>pick<0&&onPick(i)}>{t}</button>)}</div>{pick>=0&&<Notice good={pick===q.a}>{q.o[pick][1]}</Notice>}</fieldset>;
 }
-function RadarLab({pass,tool,setTool,CopyButton}:LabProps){
- const [days,setDays]=useState(0),[rank,setRank]=useState(0),[running,run]=useState(false),[stage,setStage]=useState(0);
- const windows=[7,30,90], ranks=['Fit first','Stars first'], report=rank===0?[1,2,0]:[0,2,1];
- const prompt=radarPrompt(windows[days],ranks[rank]);
- useEffect(()=>{if(!running)return;const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;const t1=window.setTimeout(()=>setStage(1),reduced?0:180);const t2=window.setTimeout(()=>setStage(2),reduced?0:650);const t3=window.setTimeout(()=>{setStage(3);run(false);},reduced?0:1200);return()=>{window.clearTimeout(t1);window.clearTimeout(t2);window.clearTimeout(t3);};},[running]);
- function retune(fn:(i:number)=>void,i:number){fn(i);run(false);setStage(0);}
- return <><Diagram steps={['Find','Filter','Verify links','Write brief']} stage={stage} label="Radar scanning and preparing a short report"/>
- <div className="avc-form"><fieldset><legend>Lookback window</legend><Choices label="Lookback window" items={['7 days','30 days','90 days']} value={days} choose={i=>retune(setDays,i)}/></fieldset><fieldset><legend>How to rank</legend><Choices label="How to rank" items={ranks} value={rank} choose={i=>retune(setRank,i)}/></fieldset></div>
- <p><strong>Try it here:</strong> Run a sample report. Change the lookback or switch to “Stars first” and see what changes. No web request runs from this exercise.</p>
- <div className="avc-actions"><Btn kind="avc-primary" disabled={running} onClick={()=>{setStage(0);run(true);}}>{running?'Scanning…':'Run demo scan'}</Btn><Link href={sources[2][1]}>Open GitHub Trending</Link></div>
- {stage===3&&<div className="avc-reveal avc-result"><h4>Sample brief · {windows[days]}-day lookback · {ranks[rank]}</h4><ol>{report.filter(i=>days!==0||i!==2).map(i=><li key={i}><b>{candidates[i].name}:</b> {candidates[i].gate}</li>)}</ol><p>{days===0?'ScanLens is outside the seven-day demo window.':'This wider demo window includes ScanLens.'} Fictional listings have no source URLs. Your real brief should link to each repository.</p><Btn kind="avc-primary" onClick={pass}>Mark radar practised</Btn></div>}
- <ToolPicker tool={tool} setTool={setTool} mode="radar"/>
- <details><summary>Copy the real radar prompt and schedule it</summary><p>Run this once in your chosen tool. If the brief looks useful and your tool offers scheduling, use a time such as 7:00 a.m. local time. Deliver to a location you approve, for example one notes file. Test the first scheduled run. The task should produce a brief and stop.</p><pre className="avc-code">{prompt}</pre><CopyButton text={prompt} label="Copy radar prompt"/></details></>;
+function Checkpoint({i,labDone,saved,save}:{i:number;labDone:boolean;saved:boolean;save:(how:string)=>void}){
+ const c=checkpoints[i],[open,setOpen]=useState(false),[picks,setPicks]=useState([-1,-1]),[det,setDet]=useState(-1),[again,setAgain]=useState(false);
+ const answered=picks.every(p=>p>=0),clean=picks.every((p,k)=>p===c.qs[k].a),testOut=!labDone;
+ if(saved&&!again)return <section className="avc-check" data-saved="true"><h3>Checkpoint saved</h3><p>This stop is committed to your log. You can branch from it at any time.</p><Btn onClick={()=>{setAgain(true);setOpen(true);setPicks([-1,-1]);setDet(-1);}}>Practise the questions again</Btn></section>;
+ if(!labDone&&!open&&!again)return <section className="avc-check"><h3>Checkpoint</h3><p>Finish the exercise above to open this checkpoint. Already know this stop? Test out by getting both questions right first time.</p><Btn onClick={()=>setOpen(true)}>Test out</Btn></section>;
+ return <section className="avc-check"><h3>Checkpoint: {stops[i].name}</h3><p>{again?'Practice only. Your saved checkpoint stays as it is.':testOut?'Both right first time, and the stop is yours.':'Two questions. Miss one and you take a short detour, then come back.'}</p>
+ <Question q={c.qs[0]} name={`q${i}a`} pick={picks[0]} onPick={p=>setPicks([p,picks[1]])}/>
+ {picks[0]>=0&&<Question q={c.qs[1]} name={`q${i}b`} pick={picks[1]} onPick={p=>setPicks([picks[0],p])}/>}
+ {answered&&clean&&(again?<Btn onClick={()=>setAgain(false)}>Done</Btn>:<Btn kind="avc-primary" onClick={()=>save(testOut?'tested out':'')}>Commit this checkpoint</Btn>)}
+ {answered&&!clean&&<div className="avc-detour"><h4>Detour: {c.detour.title}</h4><p>{c.detour.text}</p>
+  <Question q={c.detour.q} name={`q${i}d`} pick={det} onPick={setDet}/>
+  {det>=0&&det!==c.detour.q.a&&<Btn onClick={()=>setDet(-1)}>Try that one again</Btn>}
+  {det===c.detour.q.a&&(again?<Btn onClick={()=>setAgain(false)}>Done</Btn>:testOut?<p><b>Good recovery.</b> Testing out needs both right first time, so do the exercise above and this checkpoint will open for you to commit.</p>:<Btn kind="avc-primary" onClick={()=>save('via detour')}>Rejoin the trail and commit</Btn>)}
+ </div>}</section>;
 }
-const checkNames=['Headings survive in Markdown','All four rows and quantities survive in order','Local-only test'];
-function OwnDocument({pass,CopyButton}:Pick<LabProps,'pass'|'CopyButton'>){
- const [name,setName]=useState(''),[checks,setChecks]=useState([false,false,false]),[judged,judge]=useState(false);
- const prompt='Help me plan a local PDF-to-Markdown test. I will supply a short document I am allowed to process. Ask what content must survive, which errors matter, and where the output should go. Inspect the proposed commands and permissions before running. Do not upload the document, access other folders, install anything, or overwrite the input without approval. After the run, report the output path and each pass, fail or unchecked item.';
- return <div className="avc-own"><h4>Use a document of your own</h4><p>Choose a short PDF you are allowed to process, preferably one to three pages. Avoid sensitive material. This page keeps only the selected filename in memory. It does not read or upload your document. The actual conversion happens separately in a tool you choose.</p>
-  <label className="avc-file-label">Select a local PDF <input type="file" accept="application/pdf,.pdf" onChange={e=>{setName(e.currentTarget.files?.[0]?.name||'');setChecks([false,false,false]);judge(false);}}/></label>
-  {name&&<p role="status">Selected locally: <strong>{name}</strong></p>}
-  <ol><li>Pick one page or section with a heading and a few rows. Write what must survive before you run anything.</li><li>Run the same document through each approved candidate in a restricted workspace. Save a new output. Time how long it takes to get something usable.</li><li>Compare results with the original and record what happened.</li></ol>
-  <div className="avc-checkboxes">{['I compared the headings and order.','I compared the important cells, values or other details.','I verified that the run stayed within the allowed files and network access.'].map((item,i)=><label key={item}><input type="checkbox" checked={checks[i]} onChange={()=>{setChecks(prev=>prev.map((v,j)=>i===j?!v:v));judge(false);}}/>{item}</label>)}</div>
-  <div className="avc-actions"><Btn kind="avc-primary" onClick={()=>{judge(true);if(checks.every(Boolean))pass();}} disabled={!name}>Review my test</Btn><CopyButton text={prompt} label="Copy my test prompt"/></div>
-  {judged&&<Notice good={checks.every(Boolean)}>{checks.every(Boolean)?'Your checks are complete. Keep the result if it met the job better than your current method. Write down your test and the exact tool version.':'Some checks are still open. Shelve this result until you can compare the missing items.'}</Notice>}
- </div>;
+
+function History({j,write,CopyButton}:{j:Journey;write:(j:Journey)=>void;CopyButton:Copy}){
+ const [ask,setAsk]=useState<null|{text:string;next:Journey}>(null),names=Object.keys(j.heads),rows=[...j.commits].reverse(),H=62,W=14,pending=dirty(j),now=head(j);
+ const y=(id:string)=>rows.findIndex(c=>c.id===id)*H+22,x=(b:string)=>8+Math.max(0,names.indexOf(b))*W;
+ const move=(next:Journey)=>pending.length?setAsk({text:`Uncommitted: ${pending.map(p=>labels[p]).join(', ')}. Moving now discards that.`,next}):write(next);
+ const line:string[]=[];for(let c:typeof now|undefined=now;c;c=j.commits.find(k=>k.id===c!.p))line.unshift(`- ${c.id} ${c.msg}`);
+ const log=`# My treasure hunt log\n\nBranch: ${j.cur}\nRoute: ${routes[j.route].name}\nCheckpoints: ${j.work.ok.length}\n\n${line.join('\n')}`;
+ return <aside className="avc-log" aria-labelledby="log-title"><h2 id="log-title">Your checkpoint log</h2>
+ <p>On branch <code>{j.cur}</code>. {pending.length?`Not committed yet: ${pending.map(p=>labels[p]).join(', ')}.`:'Nothing to commit.'}</p>
+ {names.length>1&&<Choices label="Switch branch" items={names} value={names.indexOf(j.cur)} choose={i=>names[i]!==j.cur&&move(switchTo(j,names[i]))}/>}
+ {ask&&<div role="alert" className="avc-notice"><p>{ask.text}</p><div className="avc-actions"><Btn onClick={()=>{write(ask.next);setAsk(null);}}>Discard and move</Btn><Btn kind="avc-primary" onClick={()=>setAsk(null)}>Stay here</Btn></div></div>}
+ <div className="avc-graph" style={{paddingInlineStart:names.length*W+8}}><svg width={names.length*W+8} height={rows.length*H} aria-hidden="true">
+  {rows.map(c=>c.p&&<path key={c.id} d={`M${x(c.b)} ${y(c.id)}V${y(c.p)-H/2}Q${x(c.b)} ${y(c.p)} ${x(j.commits.find(k=>k.id===c.p)!.b)} ${y(c.p)}`} data-lane={names.indexOf(c.b)%4}/>)}
+  {rows.map(c=><circle key={c.id} cx={x(c.b)} cy={y(c.id)} r={c.id===now.id?6:4.5} data-head={c.id===now.id}/>)}</svg>
+  <ol>{rows.map(c=><li key={c.id} style={{height:H}}><span><b>{c.msg}</b><small><code>{c.id}</code>{names.filter(n=>j.heads[n]===c.id).map(n=><mark key={n}>{n}{n===j.cur?' (you)':''}</mark>)}</small></span><button type="button" disabled={names.length>5} aria-label={`Branch from ${c.msg}`} onClick={()=>move(branchFrom(j,c.id))}>Branch</button></li>)}</ol></div>
+ <p className="avc-tip">Branch from any checkpoint to redo what follows. Your first attempt stays on its own branch. This log copies how Git works, but it is not a real repository.</p>
+ <CopyButton text={log} label="Copy my log"/></aside>;
 }
-function TestLab({pass,CopyButton,sampleHref,sampleImage}:LabProps){
- const [path,setPath]=useState(0),[repo,pick]=useState(-1),[stage,move]=useState(0),[tried,setTried]=useState<number[]>([]),[reading,setReading]=useState(false);
- const chosen=repo<0?null:candidates[repo];
- useEffect(()=>{if(!reading)return;const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;const ticker=window.setTimeout(()=>{move(2);setReading(false);setTried(prev=>[...new Set([...prev,repo])]);},reduced?0:500);return()=>window.clearTimeout(ticker);},[reading,repo]);
- const testPrompt='Inspect the official release and explain the proposed commands and data access before you run anything. In the restricted practice workspace only, use the one-page Workshop operations brief and one approved tool version. Do not access other folders, secrets, or the network during the test. Write a new Markdown file without changing the input. Check the headings, all four equipment rows and their quantities against the original, and report each pass or fail. Stop if extra access is needed.';
- return <><Choices label="Which document?" items={['Use the workshop brief','Use your own PDF']} value={path} choose={setPath}/>
- {path===1?<OwnDocument pass={pass} CopyButton={CopyButton}/>:<>
- <div className="avc-sample" aria-labelledby="sample-title"><img src={sampleImage} alt="One-page workshop operations brief with a room setup plan, equipment table and opening checklist"/><div><span className="avc-kicker">One-page PDF · Training sample</span><h4 id="sample-title">Workshop operations brief</h4><p>A venue handover with room setup notes, four equipment rows and an opening check.</p><Link href={sampleHref}>Open the sample PDF</Link></div></div>
- <Diagram steps={['Test document','Restricted run','Check output']} stage={stage} label="Test plot steps from sample file to evidence"/>
- <Choices label="Tool to try" items={candidates.map(c=>c.name)} value={repo} choose={i=>{pick(i);setReading(false);move(0);}}/>
- <div aria-live="polite" className="avc-output"><span className="avc-kicker">Observed output · simulation</span>{stage===2&&repo===1?<div className="avc-reveal"><h4>Workshop operations brief</h4><p>Room setup · Equipment checklist · Opening check</p><table className="avc-sample-table" aria-label="Rendered Markdown table"><thead><tr><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Where it goes</th></tr></thead><tbody>{equipment.map(row=><tr key={row[0]}>{row.map(cell=><td key={cell}>{cell}</td>)}</tr>)}</tbody></table><details><summary>Read the Markdown source</summary><pre>{expected}</pre></details></div>:<pre key={`${repo}-${stage}`} className={stage===2?'avc-reveal':''}>{stage===2&&chosen?chosen.result:reading?'Running the restricted demo…':'No output yet.'}</pre>}</div>
- <div className="avc-actions"><Btn kind="avc-primary" disabled={!chosen||reading} onClick={()=>{move(1);setReading(true);}}>Run on the test document</Btn></div>
- {stage===2&&chosen&&<div className="avc-result avc-reveal"><h4>{chosen.name}: {repo===0?'Blocked before run':repo===1?'Pass':'Not the output we need'}</h4>{repo===0?<p>It asks to upload the file. The test stops before any upload or run.</p>:<ul className="avc-checks">{checkNames.map((x,i)=><li key={x}><strong className={chosen.marks[i]?'avc-yes':'avc-no'}>{chosen.marks[i]?'Pass':'Fail'}</strong> {x}</li>)}</ul>}</div>}
- <p className="avc-tip">Test count: {tried.length} of {candidates.length} options inspected. Compare PageMill with another outcome.</p>
- <Btn onClick={pass} disabled={!tried.includes(1)||tried.length<2}>Record the comparison</Btn>
- <details><summary>Copy a safe test prompt</summary><p>Save the sample PDF locally. Time how long it takes to get an output you can use. Compare that with doing the small job by hand.</p><pre className="avc-code">{testPrompt}</pre><CopyButton text={testPrompt} label="Copy test prompt"/></details></>}
- <details><summary>Apply this to real repositories from the lesson</summary><ul className="avc-real">{realCases.map(c=><li key={c.name}><strong>{c.name} · {c.job}</strong><p>{c.explanation}</p><Link href={c.url}>Open the repository</Link></li>)}</ul><p>These are examples to evaluate, not safety endorsements. The demo outcomes above are not results from these real tools.</p></details></>;
-}
-function BenchLab({pass,CopyButton,tool,setTool}:LabProps){
- const [choices,choose]=useState([-1,-1,-1]),[checked,setCheck]=useState(false),[built,build]=useState(false);const labels=['Keep','Shelve','Discard'];const correct=choices.every((v,i)=>labels[v]===candidates[i].decision);
- return <><Diagram steps={['Test notes','Make a decision','Save a skill']} stage={built?2:checked?1:0} label="Evidence becomes a decision and a reusable skill"/>
- <p>Put each candidate on the right shelf for this job. Use what happened in the test plot.</p>
- {candidates.map((c,i)=><div className="avc-bin" key={c.id}><div><strong>{c.name}</strong><span>{i===0?'Upload required':i===1?'Offline; heading and rows passed':'Searchable PDF, no Markdown table'}</span></div><Choices label={`Decision for ${c.name}`} items={labels} value={choices[i]} choose={v=>{choose(prev=>prev.map((x,j)=>j===i?v:x));setCheck(false);build(false);}}/>{checked&&<p className={labels[choices[i]]===c.decision?'avc-yes':'avc-no'}>{labels[choices[i]]===c.decision?`Right. ${c.reason}`:`Recheck. ${c.reason}`}</p>}</div>)}
- <div className="avc-actions"><Btn kind="avc-primary" disabled={choices.includes(-1)} onClick={()=>setCheck(true)}>Check the shelves</Btn>{checked&&correct&&<Btn onClick={()=>{build(true);pass();}}>Build a skill draft</Btn>}</div>
- {built&&<div className="avc-result avc-reveal"><h4>One tested process becomes a draft skill</h4><p>Save this as <code>SKILL.md</code> in a reviewed skill folder if your assistant supports it, or keep it as a runbook. Fill in the exact approved tool and version after a real test. The draft below does not install or run anything.</p><pre className="avc-code">{skill}</pre><CopyButton text={skill} label="Copy SKILL.md draft"/><ToolPicker tool={tool} setTool={setTool} mode="skills"/></div>}</>;
-}
-function PortalLab({pass}:LabProps){
- const [state,setState]=useState(0);const phases=['Commit the tested skill','Create a branch','Edit the rule','Commit the experiment','Revert the experiment'];
- const desc=['The tested rule is ready but not saved in Git. Create a baseline commit.','Commit A saves the tested skill on main. Make an experiment branch from A.','The branch points to A. Try a batch rule on the branch; main stays on A.','The change is in your working files only. Inspect the diff, then commit on the branch.','Commit B holds the batch change. The proposed rule skipped the checks. Treat B as already shared and undo it with a revert.','Commit C restores the checks. The branch keeps both B and C in history. Main is still on A.'];
- return <><div className="avc-history" aria-label="Git history diagram"><div><b>main</b><div><span className={state>0?'avc-commit avc-reveal':'avc-pending'}>{state>0?'A: Tested skill':'No commit'}</span></div></div><div><b>batch-trial</b><div>{state<2?<span className="avc-pending">No branch</span>:<><span className="avc-commit avc-reveal">A: Base</span>{state>=4&&<span className="avc-commit avc-reveal">B: Batch rule</span>}{state>=5&&<span className="avc-commit avc-reveal">C: Revert B</span>}</>}</div></div></div>
- <Notice good={state===5}>{desc[state]}</Notice>
- {state>=3&&<div className="avc-diff" key={state}><span className="avc-kicker">SKILL.md · {state===3?'Uncommitted diff':state===4?'Commit B':'Commit C'}</span><code className="avc-no">− {state===5?'Process the whole folder without checking each output.':'Check each sample output before continuing.'}</code><code className="avc-yes">+ {state===5?'Check each sample output before continuing.':'Process the whole folder without checking each output.'}</code></div>}
- <div className="avc-actions">{state<5&&<Btn kind="avc-primary" onClick={()=>{setState(state+1);if(state===4)pass();}}>{phases[state]}</Btn>}{state>0&&<Btn onClick={()=>setState(0)}>Replay history</Btn>}</div>
- <p className="avc-tip">For local Git, match these ideas to <code>git status</code>, <code>git diff</code>, <code>git add SKILL.md</code>, <code>git commit</code>, <code>git switch -c batch-trial</code> and, for undoing a shared commit, <code>git revert</code> with its commit ID. Do not force-push a shared branch to make a mistake disappear.</p></>;
-}
-function DoorLab({pass}:LabProps){
- const [step,set]=useState(0),[msg,say]=useState('');
- const status=['The skill commit is on Laptop A. Laptop B cannot see it yet.','The commit reached the remote branch, not main. Open a PR to ask for review.','The first PR includes an extra sample that was outside the brief. Do not merge it.','The author removed the extra sample. If a real secret or private file had already been pushed, removing it from the diff would not erase history.','Main on GitHub now has the reviewed skill and sample document. Laptop B still has the old main.','Laptop B pulled main and can run the same sample check. The handoff is complete.'];
- return <><Diagram steps={['Laptop A','GitHub branch','PR review','GitHub main','Laptop B']} stage={[0,1,2,2,3,4][step]} label="Handoff routes committed work from laptop A to laptop B"/>
- <div className="avc-files avc-handoff"><div><span className="avc-kicker">Laptop A</span><p>Skill v2 committed</p></div><div><span className="avc-kicker">GitHub main</span><p>{step>=4?'Skill v2 merged':'Skill v1'}</p></div><div><span className="avc-kicker">Laptop B</span><p>{step===5?'Skill v2 pulled':'Skill v1'}</p></div></div>
- <Notice good={step===5}>{msg||status[step]}</Notice>
- {(step===2||step===3)&&<div className="avc-diff"><span className="avc-kicker">Files in the simulated PR</span><code className="avc-yes">+ SKILL.md</code><code className="avc-yes">+ fixtures/workshop-operations-brief.pdf</code>{step===2&&<code className="avc-no">+ raw-inputs/extra-event-pack.pdf (unexpected)</code>}</div>}
- <div className="avc-actions">{step===0&&<Btn kind="avc-primary" onClick={()=>set(1)}>Push practice branch</Btn>}{step===1&&<Btn kind="avc-primary" onClick={()=>set(2)}>Open a pull request</Btn>}{step===2&&<><Btn onClick={()=>say('Do not merge. The extra PDF was not in the brief. Ask the author to remove it.')}>Merge as is</Btn><Btn kind="avc-primary" onClick={()=>{say('');set(3);}}>Request changes</Btn></>}{step===3&&<Btn kind="avc-primary" onClick={()=>set(4)}>Merge the reviewed PR</Btn>}{step===4&&<Btn kind="avc-primary" onClick={()=>{set(5);pass();}}>Pull main on Laptop B</Btn>}{step===5&&<Btn onClick={()=>{say('');set(0);}}>Replay handoff</Btn>}</div>
- <details><summary>Try the full loop on real GitHub</summary><ol><li>Create your own private <code>toolbox-practice</code> repo with a README. Use only a sample document and a draft runbook.</li><li>Add <code>RUNBOOK.md</code> to <code>main</code> and make a baseline commit. Create a branch named <code>check-table</code> from <code>main</code>.</li><li>On that branch, add a check that the four equipment rows appear in order. Commit the edit. Open a PR from <code>check-table</code> into <code>main</code>.</li><li>Read <strong>Files changed</strong>. Check the test document and the exact edit. If the PR is right, merge it. On a second device, open the repository’s main branch or pull main in a local clone.</li><li>For your next hunt, pick a new job. Save its screening notes and a repeatable small test before putting a tool on the workbench.</li></ol><Link href={sources[3][1]}>GitHub flow instructions</Link></details></>;
-}
-const collections=[
- {label:'Document repository', repo:'workshop-documents', paths:['README.md','drafts/venue-checklist.md','notes/setup-decisions.md','samples/workshop-operations-brief.pdf'], purpose:'Use this for drafts, checklists, notes and small PDFs that the team is allowed to version. Keep large files and restricted originals in approved storage. Git keeps history even after a file is deleted.', handoff:'On the second device, clone or pull the private document repo. Compare the new checklist against the prior commit before using it for the next event.'},
- {label:'Skills archive', repo:'workflow-skills', paths:['README.md','CHANGELOG.md','convert-agenda-to-markdown/SKILL.md','convert-agenda-to-markdown/TEST.md','convert-agenda-to-markdown/fixtures/workshop-operations-brief.pdf'], purpose:'Use this for reviewed skills, tested tool versions and small documents permitted for reuse. Write down what the skill can read or run and how to check its output. Keep real input documents and credentials out.', handoff:'On the second device, pull the reviewed skill release or commit. Import that skill only into your assistant’s documented location. Run its small sample first, then decide whether to enable it.'}
-] as const;
-const archiveCards=[['Venue checklist draft','Document repository'],['Reviewed SKILL.md and test notes','Skills archive'],['API token and restricted participant forms','Keep out of Git']] as const;
-function LibraryLab({pass,CopyButton,tool,setTool}:LabProps){
- const [tab,setTab]=useState(0),[assign,setAssign]=useState([-1,-1,-1]),[graded,grade]=useState(false);const shelf=['Document repository','Skills archive','Keep out of Git'];const c=collections[tab];
- const template=`# ${c.repo}\n\nVisibility: Private\nAudience: List only the people or apps that need access.\nPurpose: ${c.purpose}\n\nStructure\n${c.paths.map(p=>'- '+p).join('\n')}\n\nHandoff\n${c.handoff}`;
- return <><Choices label="Library layout" items={collections.map(x=>x.label)} value={tab} choose={setTab}/>
- <div className="avc-library avc-reveal" key={c.repo}><div><span className="avc-kicker">Private repository</span><h4>{c.repo}</h4><p>{c.purpose}</p></div><div><span className="avc-kicker">Example folder layout</span><ul>{c.paths.map(p=><li key={p}><code>{p}</code></li>)}</ul></div></div>
- <p>{c.handoff}</p><CopyButton text={template} label="Copy this repo plan"/>
- <details><summary>Set up this private repository on GitHub</summary><ol><li>In GitHub, choose <strong>New repository</strong>. Use the suggested name or your own. Select <strong>Private</strong> before creating it.</li><li>Add a README showing the audience, purpose and files that should stay out. Add the smallest first document or reviewed skill and commit it. Do not add secrets, private participant information or material your organisation does not allow on GitHub.</li><li>For the next update, create a branch, commit the change and open a PR. Review the changed files, confirm who will be able to access them and merge only what belongs.</li><li>Check the repo’s access settings. Grant access only to needed people or integrations. Keep GitHub Pages off for the private library.</li></ol>{tab===1&&<ToolPicker tool={tool} setTool={setTool} mode="skills"/>}</details>
- <h4>File three items</h4><p>Choose a home for each item. Git does not make restricted material safe to upload.</p>
- {archiveCards.map(([item,answer],i)=><div className="avc-bin" key={item}><strong>{item}</strong><Choices label={`File ${item}`} items={shelf} value={assign[i]} choose={v=>{setAssign(prev=>prev.map((p,j)=>i===j?v:p));grade(false);}}/>{graded&&<p className={shelf[assign[i]]===answer?'avc-yes':'avc-no'}>{shelf[assign[i]]===answer?'Right.':'Recheck this one.'} {answer}.</p>}</div>)}
- <div className="avc-actions"><Btn kind="avc-primary" disabled={assign.includes(-1)} onClick={()=>{grade(true);if(archiveCards.every(([,answer],i)=>shelf[assign[i]]===answer))pass();}}>Check where they belong</Btn></div></>;
-}
-const labs=[MapLab,RadarLab,TestLab,BenchLab,PortalLab,DoorLab,LibraryLab];
-const challenges=['Draw your search map','Run the radar','Compare two outputs','Sort the workbench','Save and undo a change','Move one change between devices','Set up two places for your work'];
-export function Guide({done,write,ready=true,storageCopy,CopyButton,sampleHref,sampleImage}:{done:number[];write:(values:number[])=>void;ready?:boolean;storageCopy:string;CopyButton:Copy;sampleHref:string;sampleImage:string}){
- const [pos,move]=useState(0),[tool,setTool]=useState(0),[ask,setAsk]=useState(false),[epoch,setEpoch]=useState(0);
- const heading=useRef<HTMLHeadingElement>(null);const stage=stops[pos],Lab=labs[pos],total=done.filter(x=>x===1).length;
- function go(n:number){move(n);window.requestAnimationFrame(()=>heading.current?.focus());}
- function passed(){if(!ready||done[pos]===1)return;write(stops.map((_,i)=>i===pos?1:done[i]||0));}
+
+export function Guide({j,write,storageCopy,CopyButton,sampleHref,sampleImage}:{j:Journey;write:(f:(j:Journey)=>Journey)=>void;storageCopy:string;CopyButton:Copy;sampleHref:string;sampleImage:string}){
+ const route=routes[j.route],fromHash=()=>nodeIds.find(n=>'#'+n===window.location.hash);
+ const [at,setAt]=useState<NodeId>(()=>fromHash()||route.stops.find(s=>!j.work.ok.includes(s))||'final'),[tool,setTool]=useState(0),[ask,setAsk]=useState(false),[epoch,setEpoch]=useState(0);
+ const heading=useRef<HTMLHeadingElement>(null);
+ const show=(id:NodeId)=>{setAt(id);window.requestAnimationFrame(()=>{heading.current?.focus({preventScroll:true});heading.current?.scrollIntoView({block:'start'});});};
+ function go(id:NodeId){if(window.location.hash==='#'+id)show(id);else window.location.hash=id;}
+ useEffect(()=>{const f=()=>{const id=fromHash();if(id)show(id);};window.addEventListener('hashchange',f);return()=>window.removeEventListener('hashchange',f);},[]);
+ const i=nodeIds.indexOf(at),stop=i<7?stops[i]:null,Lab=stop?labs[i]:null,quest=quests[at],ok=j.work.ok.includes(at);
+ const passed=route.stops.filter(s=>j.work.ok.includes(s)).length,next=route.stops.find(s=>s!==at&&!j.work.ok.includes(s)&&route.stops.indexOf(s)>route.stops.indexOf(at))||route.stops.find(s=>s!==at&&!j.work.ok.includes(s))||(at==='final'?null:'final' as NodeId);
+ const side=(Object.keys(quests) as NodeId[]).find(k=>k!=='final'&&quests[k].from===at);
+ const questPass=()=>write(x=>commit(doLab(x,at),at,at==='final'?'Finish: the Friday deadline':`Side branch: ${labels[at]}`));
  return <div className="avc">
- <header className="avc-hero"><span className="avc-kicker">Field guide · About 40 minutes · No account needed for demos</span><h1>The GitHub<br/>treasure hunt</h1><p>Give AI a job. Find a tool, test it on a small test document, keep what works, and use GitHub to carry the recipe to your next device.</p><div className="avc-loop" aria-label="Workflow: find, shortlist, try, keep, save, share">{stops.map((x,i)=><span key={x.name} data-active={pos===i} data-done={done[i]===1}>{x.verb}</span>)}</div></header>
- <div className="avc-progress"><strong>Field notes</strong><span aria-live="polite">{total} of {stops.length} stops done</span><progress aria-label="Stops completed" value={total} max={stops.length}/></div>
- <div className="avc-layout"><nav className="avc-nav" aria-label="Lesson stops">{stops.map((s,i)=><button key={s.name} type="button" aria-current={pos===i?'step':undefined} onClick={()=>go(i)}><span aria-hidden="true">{done[i]===1?'✓':`0${i+1}`}</span>{s.name}</button>)}</nav>
- <main className="avc-main" id={ids[pos]}><div className="avc-overview"><span className="avc-kicker">Stop {pos+1} · {stage.name}</span><h2 ref={heading} tabIndex={-1}>{stage.title}</h2><p><strong>Goal:</strong> {stage.aim}</p><p>{stage.prose}</p><p className="avc-metaphor">{stage.pin}</p><Link href={`${sources[0][1]}&t=${stage.t}s`}>Watch the source at {stage.source}</Link></div>
- <section aria-labelledby="lab-title" className="avc-lab"><span className="avc-kicker">Try it · interactive</span><h3 id="lab-title">{challenges[pos]}</h3><Lab key={`${pos}-${epoch}`} pass={passed} CopyButton={CopyButton} tool={tool} setTool={setTool} sampleHref={sampleHref} sampleImage={sampleImage}/>{done[pos]===1&&<p className="avc-complete">✓ Stop complete</p>}</section>
- <dl className="avc-notes">{stage.notes.map(([n,d])=><div key={n}><dt>{n}</dt><dd>{d}</dd></div>)}</dl>
- {total===stops.length&&<Notice good>All stops complete. Next time: one job, one shortlist, one fair test, one saved recipe. Repeat it only if it earns a place.</Notice>}
- <div className="avc-paging">{pos>0&&<Btn onClick={()=>go(pos-1)}>Previous stop</Btn>}{pos<stops.length-1?<Btn kind="avc-primary" onClick={()=>go(pos+1)}>Next: {stops[pos+1].name}</Btn>:<Btn kind="avc-primary" onClick={()=>go(0)}>Back to the treasure map</Btn>}</div></main></div>
- <footer className="avc-footer"><details><summary>Sources and further reading</summary><p>Based on the video’s treasure map, test plot, time portal and teleportation door. The activities use made-up listings and sample results.</p><ul>{sources.map(([label,href])=><li key={href}><Link href={href}>{label}</Link></li>)}</ul></details><div className="avc-footbar"><small>{storageCopy}</small>{ask?<div className="avc-actions"><Btn kind="avc-primary" onClick={()=>{write(stops.map(()=>0));setEpoch(epoch+1);setTool(0);setAsk(false);go(0);}} disabled={!ready}>Clear progress</Btn><Btn onClick={()=>setAsk(false)}>Keep progress</Btn></div>:<Btn onClick={()=>setAsk(true)} disabled={!total}>Reset progress</Btn>}</div></footer>
+ <header className="avc-hero"><div><h1>The GitHub treasure hunt</h1><p>Give AI a job. Find a tool, test it on a small document, keep what works, and carry the recipe to your next device with GitHub.</p>
+ <fieldset className="avc-routes"><legend>Choose your route</legend>{routes.map((r,k)=><button key={r.name} type="button" aria-pressed={j.route===k} onClick={()=>{write(x=>({...x,route:k}));if(!r.stops.includes(at))go(r.stops.find(s=>!j.work.ok.includes(s))||r.stops[0]);}}><b>{r.name}</b><span>{r.who}. {r.stops.length} stops.</span></button>)}</fieldset></div>
+ <div><TrailMap at={at} j={j} go={go}/><p className="avc-count" aria-live="polite">{passed} of {route.stops.length} checkpoints saved on this route</p></div></header>
+ <div className="avc-layout"><main className="avc-main" key={`${at}-${epoch}-${j.cur}`}>
+ {stop&&Lab?<><div className="avc-overview"><span className="avc-kicker">Stop {i+1} · {stop.name}</span><h2 ref={heading} tabIndex={-1}>{stop.title}</h2><p><strong>Goal:</strong> {stop.aim}</p><p>{stop.prose}</p><p className="avc-metaphor">{stop.pin}</p><Link href={`${sources[0][1]}&t=${stop.t}s`}>Watch the source at {stop.source}</Link></div>
+ <section aria-labelledby="lab-title" className="avc-lab"><h3 id="lab-title">{challenges[i]}</h3><Lab pass={()=>write(x=>doLab(x,at))} CopyButton={CopyButton} tool={tool} setTool={setTool} sampleHref={sampleHref} sampleImage={sampleImage}/>{j.work.labs.includes(at)&&!ok&&<p className="avc-complete">Exercise done. Pass the checkpoint below to commit it.</p>}</section>
+ <dl className="avc-notes">{stop.notes.map(([n,d])=><div key={n}><dt>{n}</dt><dd>{d}</dd></div>)}</dl>
+ <Checkpoint i={i} labDone={j.work.labs.includes(at)} saved={ok} save={how=>write(x=>commit(x,at,`Checkpoint: ${stop.name}${how?` (${how})`:''}`))}/>
+ {side&&<div className="avc-fork"><div><b>Optional side branch: {quests[side].title}</b><p>{quests[side].text.split('. ').slice(1).join('. ')}</p></div><Btn onClick={()=>go(side)}>{j.work.ok.includes(side)?'Visit again':'Take the side branch'}</Btn></div>}</>
+ :<><div className="avc-overview"><span className="avc-kicker">{at==='final'?'Final hunt':'Side branch'}</span><h2 ref={heading} tabIndex={-1}>{quest.title}</h2><p>{quest.text}</p></div>
+ <section className="avc-lab" aria-label="Exercise">{at==='conflict'?<ConflictQuest pass={questPass}/>:at==='leak'?<LeakQuest pass={questPass}/>:at==='inspect'?<InspectQuest pass={questPass}/>:<FinalHunt pass={questPass} endings={j.endings} addEnding={id=>write(x=>x.endings.includes(id)?x:{...x,endings:[...x.endings,id]})}/>}{ok&&<p className="avc-complete">✓ Committed to your log</p>}</section></>}
+ <div className="avc-paging">{quest&&at!=='final'&&<Btn onClick={()=>go(quest.from)}>Back to {labels[quest.from]}</Btn>}{next&&<Btn kind={ok?'avc-primary':''} onClick={()=>go(next)}>{ok?'Next':'Skip ahead'}: {labels[next]}</Btn>}</div>
+ {!next&&ok&&<Notice good>Route complete. Next time: one job, one shortlist, one fair test, one saved recipe.</Notice>}</main>
+ <History j={j} write={n=>write(()=>n)} CopyButton={CopyButton}/></div>
+ <footer className="avc-footer"><details><summary>Sources and further reading</summary><p>Based on the video’s treasure map, test plot, time portal and teleportation door. The activities use made-up listings and sample results.</p><ul>{sources.map(([label,href])=><li key={href}><Link href={href}>{label}</Link></li>)}</ul></details><div className="avc-footbar"><small>{storageCopy}</small>{ask?<div className="avc-actions"><Btn kind="avc-primary" onClick={()=>{write(fresh);setEpoch(epoch+1);setAsk(false);go('map');}}>Clear every branch</Btn><Btn onClick={()=>setAsk(false)}>Keep progress</Btn></div>:<Btn onClick={()=>setAsk(true)}>Reset progress</Btn>}</div></footer>
  </div>;
 }
